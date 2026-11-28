@@ -1733,7 +1733,7 @@ compuesta fantasma (`Composite-1`) que extiende el escritorio y corre la imagen 
 LG. Es el mismo efecto que se vio el 16/10. Se creó `~/bin/grafana-kiosk.sh`, que se lanza
 desde `~/.config/labwc/autostart`. El script apaga `Composite-1` con `wlr-randr`, espera a
 Grafana y abre Chromium en modo kiosk (`--ozone-platform=wayland`, perfil propio en
-`~/.config/grafana-kiosk`) con el dashboard `red-starlink`. Grafana no tiene acceso anónimo,
+`~/.config/grafana-kiosk`) con el dashboard `correlacion-red-clima` (al principio abría `red-starlink`; se cambió el 28/11 para que la pantalla muestre la unión de los datos). Grafana no tiene acceso anónimo,
 así que hay que loguearse una vez en ese perfil.
 
 **Pendientes:**
@@ -1746,3 +1746,33 @@ así que hay que loguearse una vez en ese perfil.
 - Borrar el mensaje retenido viejo en `system/status/lit-cordoba-01` (`offline`, publicado
   por la pila anterior). No tiene efecto funcional.
 - Deploy key de GitHub en la RPi5, para no depender del rsync.
+
+### 2026-11-28 — BME280 vuelve a transmitir (parche temporal de IP para el ESP32)
+
+El ESP32 está enchufado por USB a la RPi5 (adaptador CP210x, `/dev/ttyUSB0`, 115200 baudios).
+Su consola serie confirmó el diagnóstico: el WiFi anda y lo único que falla es el broker
+(`Conectando a 172.18.147.188:1883... Conexión fallida. Error=-3`). El firmware tiene escrita
+la IP vieja de la RPi5, y el DHCP del LIT le asignó a la RPi5 la `172.18.147.167`.
+
+**Parche:** como `arping` mostró que la `.188` estaba libre, la RPi5 la suma como IP
+secundaria de `wlan0` (`noprefixroute`), sin tocar la `.167`. El broker escucha en
+`0.0.0.0`, así que el ESP32 se reconectó solo sin cambios de firmware. Desde las 14:02 UTC
+publica en `meteo/sensor/lit-cordoba-01` cada minuto y `meteo_consumer` guarda las filas
+(`producer=bme280`, `source=real`). Ya aparece en Correlación Red-Clima junto al OHMC.
+
+**Salvaguarda:** el timer `esp32-ip-legacy.timer` corre cada 2 min y al arrancar, y ejecuta
+`/usr/local/bin/esp32-ip-legacy.sh`:
+- Si la RPi5 tiene la `.188`, verifica con `arping -D` que ningún otro equipo responda por
+  ella. Si hay conflicto, la quita y no la vuelve a pedir hasta el próximo reinicio.
+- Si no la tiene (por un reinicio o una reconexión del WiFi) y está libre, la vuelve a agregar.
+- Todo queda registrado en `journalctl -t esp32-ip-legacy`.
+
+Para retirarlo cuando haya una solución de fondo:
+`sudo systemctl disable --now esp32-ip-legacy.timer && sudo ip addr del 172.18.147.188/25 dev wlan0`.
+
+**Solución de fondo (pendiente, se consultó al director y a Fede):** reserva DHCP en el LIT
+para la MAC `2c:cf:67:f0:e5:2d`, o firmware que resuelva el broker por mDNS
+(`raspberrypi.local`).
+
+**Acceso a Grafana desde fuera del LIT:** `ssh -N -L 3001:localhost:3000 rpi5-remoto` y abrir
+`http://localhost:3001`.
