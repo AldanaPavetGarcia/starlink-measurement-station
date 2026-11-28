@@ -1653,6 +1653,24 @@ Sigue pendiente (no bloqueante, anotado en `tesis-sensor-node/docs/DISEÑO_INTEG
 decidir si `api_smn` (código ya escrito, sin probar contra respuesta real) se despliega
 en paralelo o queda de respaldo ahora que Omixom/OHMC ya cumple RF-11 solo.
 
+### 2026-10-16 — Pantalla táctil oficial de 7" (DSI) conectada a la RPi5
+
+Apoyo al módulo de Fede: se conectó a la RPi5 la pantalla oficial Raspberry Pi Touch
+Display 7" (v1) con un flexible DSI de 160 mm, y no daba imagen. **No era hardware**: la
+autodetección de la Pi 5 (`display_auto_detect=1`) no reconocía el panel. Se resolvió
+forzando `dtoverlay=vc4-kms-dsi-7inch` en `/boot/firmware/config.txt` (respaldo en
+`config.txt.bak-dsi`) y reiniciando. Se verificó que el touch (`0x38`) y el MCU de la
+pantalla (`0x45`) responden por I2C, que hay imagen, y que los 7 contenedores de la
+estación volvieron a levantar solos tras el reinicio.
+
+Efecto secundario: con el overlay cargado, el escritorio quedó extendido sobre DSI +
+Compuesto + HDMI, y el monitor HDMI parecía congelado. Por eso **la RPi5 quedó en modo HDMI**
+(config original restaurada; la versión con pantalla quedó en `config.txt.con-dsi`).
+
+Como la RPi5 es hardware compartido, el runbook completo (diagnóstico, cambio,
+verificación, cómo revertir, troubleshooting y todos los comandos usados) está en el repo
+de integración: `starlink-station-stack/docs/RPI5_PANTALLA_DSI.md`.
+
 ### 2026-10-16 — ESP32 del nodo ambiental conectado al broker de la RPi5 por WiFi/MQTT
 
 Apoyo al módulo de Fede: el ESP32 entraba al WiFi `LCD` pero no transmitía. **No era la red**:
