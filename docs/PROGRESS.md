@@ -1653,6 +1653,24 @@ Sigue pendiente (no bloqueante, anotado en `tesis-sensor-node/docs/DISEÑO_INTEG
 decidir si `api_smn` (código ya escrito, sin probar contra respuesta real) se despliega
 en paralelo o queda de respaldo ahora que Omixom/OHMC ya cumple RF-11 solo.
 
+### 2026-10-16 — Pantalla táctil oficial de 7" (DSI) conectada a la RPi5
+
+Apoyo al módulo de Fede: se conectó a la RPi5 la pantalla oficial Raspberry Pi Touch
+Display 7" (v1) con un flexible DSI de 160 mm, y no daba imagen. **No era hardware**: la
+autodetección de la Pi 5 (`display_auto_detect=1`) no reconocía el panel. Se resolvió
+forzando `dtoverlay=vc4-kms-dsi-7inch` en `/boot/firmware/config.txt` (respaldo en
+`config.txt.bak-dsi`) y reiniciando. Se verificó que el touch (`0x38`) y el MCU de la
+pantalla (`0x45`) responden por I2C, que hay imagen, y que los 7 contenedores de la
+estación volvieron a levantar solos tras el reinicio.
+
+Efecto secundario: con el overlay cargado, el escritorio quedó extendido sobre DSI +
+Compuesto + HDMI, y el monitor HDMI parecía congelado. Por eso **la RPi5 quedó en modo HDMI**
+(config original restaurada; la versión con pantalla quedó en `config.txt.con-dsi`).
+
+Como la RPi5 es hardware compartido, el runbook completo (diagnóstico, cambio,
+verificación, cómo revertir, troubleshooting y todos los comandos usados) está en el repo
+de integración: `starlink-station-stack/docs/RPI5_PANTALLA_DSI.md`.
+
 ### 2026-10-16 — ESP32 del nodo ambiental conectado al broker de la RPi5 por WiFi/MQTT
 
 Apoyo al módulo de Fede: el ESP32 entraba al WiFi `LCD` pero no transmitía. **No era la red**:
@@ -1708,3 +1726,91 @@ de esperar datos reales.
 **Pendiente:** corrida en la RPi5 con el ESP32 (runbook en
 `starlink-station-stack/docs/E2E_RPI5.md`), merge de las ramas de Fede, imágenes de Fede
 en GHCR, y decidir quién implementa `/metrics/env*`.
+
+### 2026-11-27/28 — Pila integrada (Starlink + meteo) desplegada en la RPi5
+
+**Merge:** la PR #1 del repo conjunto `A-F-Developers/leo-measurement-station`
+("sumar el componente Starlink a la pila integrada", abierta el 19/11) se mergeó a `main`
+el 27/11 sin review de Fede (`47d9980`, merge commit). Fede no tenía actividad en el repo
+conjunto desde el 2/11. Submódulos desplegados: `components/starlink` en `0c54c49` (este
+repo, `main`) y `components/meteo` en `263053f` (`integration/meteo-stack` de Fede).
+
+**Despliegue** según `docs/runbooks/DESPLIEGUE_RPI5.md` del repo conjunto, perfil `real`,
+en `~/leo-measurement-station`. La pila reemplaza a dos cosas: la pila vieja
+(`~/starlink-measurement-station`, código del 20/08) y la parte meteo interina
+(`~/meteo-interino`, del 22/11). Las dos se bajaron con `down` sin `-v`. Se copiaron los
+volúmenes `starlink_db_data`, `station_config_db_data`, `grafana_data` y `mosquitto_data`.
+`meteo_db_data` ya tenía el nombre definitivo. El `.env` se armó con los valores en uso
+(contraseñas de las bases, API key, Grafana, OHMC) y el `bridge.conf` hacia la VM se copió
+sin cambios. **Corte de mediciones:** 00:03 a 00:05 UTC del 28/11.
+
+Diferencias con el runbook:
+- **La RPi5 no tiene clave para GitHub** (`Permission denied (publickey)`). El repo se copió
+  con rsync desde un clon de la laptop, con los submódulos. Hasta que se cargue una deploy
+  key, `git pull` no funciona en la RPi5.
+- **El IPv6 del WiFi del LIT está roto.** Docker Hub y PyPI resuelven a IPv6 y la conexión
+  se cuelga (TLS handshake timeout). Por IPv4 responden en menos de 0,5 s. Para el build se
+  apagó IPv6 de forma temporal (`/proc/sys/net/ipv6/conf/{wlan0,eth0}/disable_ipv6`) y se
+  volvió a encender al terminar.
+- `bridge.conf` pertenece al uid 1883 (mosquitto) con permisos 600, así que hay que
+  copiarlo con `sudo cp -p`.
+
+**Verificación** (criterios del runbook, paso 6):
+
+| Criterio | Resultado |
+|---|---|
+| 6.1 `network_metrics` | 116 865 filas antes del corte, 116 870 a las 00:07. Entra una fila por minuto y el consumer no registra errores |
+| 6.2 `env_metrics` | OHMC (`api_omixom`) autentica y publica, con un dato cada 15 min. BME280: último dato el 25/11 18:07 UTC (ver pendientes) |
+| 6.3 `/api/v1/health` | `healthy`, con `db_starlink_health`, `mqtt_broker` y `db_meteo_data` en `up` |
+| 6.4 Bridge a la VM | Conexión `ESTABLISHED` con `35.224.141.221:5883` |
+| Grafana | Carpetas Starlink (Red Starlink, Correlación Red-Clima) y Meteorología (Datos Ambientales) provisionadas |
+| Reinicio | Los 10 contenedores tienen `restart: unless-stopped` |
+
+**Pantalla del LIT (HDMI):** el overlay `vc4-kms-v3d,composite` deja activa una salida
+compuesta fantasma (`Composite-1`) que extiende el escritorio y corre la imagen del monitor
+LG. Es el mismo efecto que se vio el 16/10. Se creó `~/bin/grafana-kiosk.sh`, que se lanza
+desde `~/.config/labwc/autostart`. El script apaga `Composite-1` con `wlr-randr`, espera a
+Grafana y abre Chromium en modo kiosk (`--ozone-platform=wayland`, perfil propio en
+`~/.config/grafana-kiosk`) con el dashboard `correlacion-red-clima` (al principio abría `red-starlink`; se cambió el 28/11 para que la pantalla muestre la unión de los datos). Grafana no tiene acceso anónimo,
+así que hay que loguearse una vez en ese perfil.
+
+**Pendientes:**
+- **ESP32:** la IP de la RPi5 cambió otra vez (DHCP, ahora `172.18.147.167`) y el firmware
+  tiene escrita la `.188`, así que no llegan datos del BME280 desde el 25/11. La solución de
+  fondo es una reserva DHCP para la MAC `2c:cf:67:f0:e5:2d`, o que el firmware resuelva
+  `raspberrypi.local` por mDNS. Se coordina con Fede.
+- Borrar los volúmenes `starlink-measurement-station_*` (paso 7 del runbook) después de
+  unos días de operación estable.
+- Borrar el mensaje retenido viejo en `system/status/lit-cordoba-01` (`offline`, publicado
+  por la pila anterior). No tiene efecto funcional.
+- Deploy key de GitHub en la RPi5, para no depender del rsync.
+
+### 2026-11-28 — BME280 vuelve a transmitir (parche temporal de IP para el ESP32)
+
+El ESP32 está enchufado por USB a la RPi5 (adaptador CP210x, `/dev/ttyUSB0`, 115200 baudios).
+Su consola serie confirmó el diagnóstico: el WiFi anda y lo único que falla es el broker
+(`Conectando a 172.18.147.188:1883... Conexión fallida. Error=-3`). El firmware tiene escrita
+la IP vieja de la RPi5, y el DHCP del LIT le asignó a la RPi5 la `172.18.147.167`.
+
+**Parche:** como `arping` mostró que la `.188` estaba libre, la RPi5 la suma como IP
+secundaria de `wlan0` (`noprefixroute`), sin tocar la `.167`. El broker escucha en
+`0.0.0.0`, así que el ESP32 se reconectó solo sin cambios de firmware. Desde las 14:02 UTC
+publica en `meteo/sensor/lit-cordoba-01` cada minuto y `meteo_consumer` guarda las filas
+(`producer=bme280`, `source=real`). Ya aparece en Correlación Red-Clima junto al OHMC.
+
+**Salvaguarda:** el timer `esp32-ip-legacy.timer` corre cada 2 min y al arrancar, y ejecuta
+`/usr/local/bin/esp32-ip-legacy.sh`:
+- Si la RPi5 tiene la `.188`, verifica con `arping -D` que ningún otro equipo responda por
+  ella. Si hay conflicto, la quita y no la vuelve a pedir hasta el próximo reinicio.
+- Si no la tiene (por un reinicio o una reconexión del WiFi) y está libre, la vuelve a agregar.
+- Todo queda registrado en `journalctl -t esp32-ip-legacy`.
+
+Para retirarlo cuando haya una solución de fondo:
+`sudo systemctl disable --now esp32-ip-legacy.timer && sudo ip addr del 172.18.147.188/25 dev wlan0`.
+
+**Solución de fondo (pendiente, se consultó al director y a Fede):** reserva DHCP en el LIT
+para la MAC `2c:cf:67:f0:e5:2d`, o firmware que resuelva el broker por mDNS
+(`raspberrypi.local`).
+
+**Acceso a Grafana desde fuera del LIT:** `ssh -N -L 3001:localhost:3000 rpi5-remoto` y abrir
+`http://localhost:3001`.
